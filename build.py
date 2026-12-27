@@ -3,93 +3,184 @@ import urllib.request
 import re
 from pathlib import Path
 
+BASE = "https://iptv-org.github.io/iptv"
+
+# ALGERIA FIRST!
 SOURCES = {
-    "01 TUNISIA": "https://iptv-org.github.io/iptv/countries/tn.m3u",
-    "02 ALGERIA": "https://iptv-org.github.io/iptv/countries/dz.m3u",
-    "03 ARABIC": "https://iptv-org.github.io/iptv/languages/ara.m3u",
-    "04 DOCUMENTARY": "https://iptv-org.github.io/iptv/categories/documentary.m3u",
-    "05 SPORTS": "https://iptv-org.github.io/iptv/categories/sports.m3u",
-    "06 FRANCE": "https://iptv-org.github.io/iptv/countries/fr.m3u",
+    "01 🇩🇿 ALGERIA": [
+        f"{BASE}/countries/dz.m3u",
+    ],
+    "02 🇹🇳 TUNISIA": [
+        f"{BASE}/countries/tn.m3u",
+    ],
+    "03 🇫🇷 FRANCE": [
+        f"{BASE}/countries/fr.m3u",
+    ],
+    "04 🌍 ARABIC CHANNELS": [
+        f"{BASE}/languages/ara.m3u",
+    ],
+    "05 🎬 MOVIES & SERIES": [
+        f"{BASE}/categories/movies.m3u",
+        f"{BASE}/categories/series.m3u",
+    ],
+    "06 📚 DOCUMENTARY": [
+        f"{BASE}/categories/documentary.m3u",
+    ],
+    "07 ⚽ SPORTS": [
+        f"{BASE}/categories/sports.m3u",
+    ],
+    "08 👨‍👩‍👧 KIDS": [
+        f"{BASE}/categories/kids.m3u",
+    ],
+    "09 🎵 MUSIC": [
+        f"{BASE}/categories/music.m3u",
+    ],
+    "10 🌐 INTERNATIONAL": [
+        f"{BASE}/index.m3u",
+    ],
+    "11 📰 NEWS": [
+        f"{BASE}/categories/news.m3u",
+    ],
+    "12 🇲🇦 MOROCCO": [
+        f"{BASE}/countries/ma.m3u",
+    ],
 }
 
-# Public FAST streams, not premium MENA subscriptions.
-EXTRA_CHANNELS = [
-    (
-        "beIN SPORTS (Free)",
-        "https://redbox-beinsports-xumo.amagi.tv/playlist.m3u8"
-    ),
-    (
-        "beIN SPORTS XTRA (Free)",
-        "https://bein-xtra-roku-us.amagi.tv/playlist.m3u8"
-    ),
-]
+HEADERS = {
+    "User-Agent": "Mozilla/5.0"
+}
 
-seen = set()
-output = ["#EXTM3U"]
 
 def download(url):
     request = urllib.request.Request(
-        url, headers={"User-Agent": "Mozilla/5.0"}
+        url,
+        headers=HEADERS
     )
+
     with urllib.request.urlopen(request, timeout=60) as response:
-        return response.read().decode("utf-8", errors="replace")
+        return response.read().decode(
+            "utf-8",
+            errors="replace"
+        )
 
-for group, url in SOURCES.items():
-    print("Downloading:", group)
 
-    try:
-        lines = download(url).splitlines()
-    except Exception as error:
-        print("Source failed:", url, error)
-        continue
-
+def extract_channels(content, group):
+    lines = content.splitlines()
+    channels = []
     i = 0
+
     while i < len(lines):
         line = lines[i].strip()
 
-        if line.startswith("#EXTINF:"):
-            info = line
-            j = i + 1
-            stream = ""
+        if not line.startswith("#EXTINF:"):
+            i += 1
+            continue
 
-            while j < len(lines):
-                candidate = lines[j].strip()
-                if candidate and not candidate.startswith("#"):
-                    stream = candidate
-                    break
+        info = re.sub(
+            r'group-title="[^"]*"',
+            f'group-title="{group}"',
+            line
+        )
+
+        if 'group-title="' not in info:
+            info = info.replace(
+                ",",
+                f' group-title="{group}",',
+                1
+            )
+
+        extras = []
+        stream = ""
+        j = i + 1
+
+        while j < len(lines):
+            candidate = lines[j].strip()
+
+            if not candidate:
                 j += 1
+                continue
 
-            if stream and stream not in seen:
-                seen.add(stream)
-                info = re.sub(
-                    r'group-title="[^"]*"',
-                    f'group-title="{group}"',
-                    info
-                )
+            if candidate.startswith("#EXTINF:"):
+                break
 
-                if 'group-title="' not in info:
-                    info = info.replace(
-                        ",", f' group-title="{group}",', 1
-                    )
+            if candidate.startswith("#"):
+                extras.append(candidate)
+                j += 1
+                continue
 
-                output.extend([info, stream])
+            stream = candidate
+            break
 
-            i = j
-        i += 1
+        if stream:
+            channels.append([
+                info,
+                *extras,
+                stream
+            ])
 
-# Add free beIN-branded channels.
-for name, url in EXTRA_CHANNELS:
-    if url not in seen:
-        print("Adding:", name)
-        seen.add(url)
-        output.extend([
-            f'#EXTINF:-1 group-title="07 BEIN SPORTS", {name}',
-            url
-        ])
+        i = j + 1
 
-Path("playlist.m3u").write_text(
-    "\n".join(output) + "\n",
-    encoding="utf-8"
-)
+    return channels
 
-print("Finished:", len(seen), "unique channels")
+
+def main():
+    output = ["#EXTM3U"]
+    total = 0
+    successful_sources = 0
+
+    for group, urls in SOURCES.items():
+
+        print("\nDownloading:", group)
+
+        # Deduplicate separately inside each folder.
+        seen_in_group = set()
+        group_channels = []
+
+        for url in urls:
+            try:
+                content = download(url)
+                channels = extract_channels(content, group)
+
+                successful_sources += 1
+
+                for channel in channels:
+                    stream = channel[-1]
+
+                    if stream in seen_in_group:
+                        continue
+
+                    seen_in_group.add(stream)
+                    group_channels.extend(channel)
+
+            except Exception as error:
+                print("Source failed:", url)
+                print("Error:", error)
+
+        output.extend(group_channels)
+
+        count = len(seen_in_group)
+        total += count
+
+        print("Added:", count, "channels")
+
+    if successful_sources == 0 or total == 0:
+        raise RuntimeError(
+            "All sources failed. Previous playlist preserved."
+        )
+
+    destination = Path(__file__).with_name("playlist.m3u")
+    destination.write_text(
+        "\n".join(output) + "\n",
+        encoding="utf-8"
+    )
+
+    print("\n================================")
+    print("MAGHREB TV UPDATE SUCCESSFUL")
+    print("Folders:", len(SOURCES))
+    print("Total channel entries:", total)
+    print("Playlist:", destination)
+    print("================================")
+
+
+if __name__ == "__main__":
+    main()
