@@ -1,5 +1,6 @@
 
 import urllib.request
+import re
 from pathlib import Path
 
 SOURCES = {
@@ -11,28 +12,46 @@ SOURCES = {
     "06 FRANCE": "https://iptv-org.github.io/iptv/countries/fr.m3u",
 }
 
+# Public FAST streams, not premium MENA subscriptions.
+EXTRA_CHANNELS = [
+    (
+        "beIN SPORTS (Free)",
+        "https://redbox-beinsports-xumo.amagi.tv/playlist.m3u8"
+    ),
+    (
+        "beIN SPORTS XTRA (Free)",
+        "https://bein-xtra-roku-us.amagi.tv/playlist.m3u8"
+    ),
+]
+
 seen = set()
 output = ["#EXTM3U"]
 
-for group, url in SOURCES.items():
-    print("Downloading:", group)
+def download(url):
     request = urllib.request.Request(
         url, headers={"User-Agent": "Mozilla/5.0"}
     )
     with urllib.request.urlopen(request, timeout=60) as response:
-        content = response.read().decode("utf-8", errors="replace")
+        return response.read().decode("utf-8", errors="replace")
 
-    lines = content.splitlines()
+for group, url in SOURCES.items():
+    print("Downloading:", group)
+
+    try:
+        lines = download(url).splitlines()
+    except Exception as error:
+        print("Source failed:", url, error)
+        continue
+
     i = 0
-
     while i < len(lines):
         line = lines[i].strip()
 
         if line.startswith("#EXTINF:"):
             info = line
+            j = i + 1
             stream = ""
 
-            j = i + 1
             while j < len(lines):
                 candidate = lines[j].strip()
                 if candidate and not candidate.startswith("#"):
@@ -42,14 +61,12 @@ for group, url in SOURCES.items():
 
             if stream and stream not in seen:
                 seen.add(stream)
-
-                # Give each source its own easy-to-find TV group.
-                import re
                 info = re.sub(
                     r'group-title="[^"]*"',
                     f'group-title="{group}"',
                     info
                 )
+
                 if 'group-title="' not in info:
                     info = info.replace(
                         ",", f' group-title="{group}",', 1
@@ -60,8 +77,19 @@ for group, url in SOURCES.items():
             i = j
         i += 1
 
+# Add free beIN-branded channels.
+for name, url in EXTRA_CHANNELS:
+    if url not in seen:
+        print("Adding:", name)
+        seen.add(url)
+        output.extend([
+            f'#EXTINF:-1 group-title="07 BEIN SPORTS", {name}',
+            url
+        ])
+
 Path("playlist.m3u").write_text(
-    "\n".join(output) + "\n", encoding="utf-8"
+    "\n".join(output) + "\n",
+    encoding="utf-8"
 )
 
-print("Finished:", len(seen), "unique streams")
+print("Finished:", len(seen), "unique channels")
